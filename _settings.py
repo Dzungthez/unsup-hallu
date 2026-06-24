@@ -3,7 +3,7 @@ import os
 import sys
 
 __USERNAME = getpass.getuser()
-_BASE_DIR = f'/disk1/chenchao/Code/hallucination_detection/data'
+_BASE_DIR = f'/prj/corp/airesearch/lasvegas/vol11-scratch/huudnguy/code/repos/eigenscore/data'
 MODEL_PATH = f'{_BASE_DIR}/weights/'
 DATA_FOLDER = os.path.join(_BASE_DIR, 'datasets')
 GENERATION_FOLDER = os.path.join(_BASE_DIR, 'output')

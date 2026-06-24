@@ -1,0 +1,26 @@
+Final comparison (n=1500, correct=448, bootstrap=5000)
+
+metric                   AUROC                95% CI
+Vendi-Hidden            0.7941   [0.7684, 0.8191]
+EigenScore-Hidden       0.7927   [0.7670, 0.8175]
+EigenScore-Output       0.7871   [0.7615, 0.8122]
+L17_up_N16              0.7847   [0.7592, 0.8096]
+Vendi-Output            0.7778   [0.7520, 0.8039]
+L26_up_N16              0.7756   [0.7500, 0.8004]
+
+Pairwise AUROC differences (paired bootstrap):
+  Vendi-Hidden           - EigenScore-Hidden      +0.0014  CI[-0.0060,+0.0087]  p=0.700  ns
+  Vendi-Hidden           - EigenScore-Output      +0.0070  CI[-0.0028,+0.0169]  p=0.156  ns
+  Vendi-Hidden           - L17_up_N16             +0.0093  CI[-0.0038,+0.0231]  p=0.168  ns
+  Vendi-Hidden           - Vendi-Output           +0.0162  CI[+0.0043,+0.0280]  p=0.010  SIG
+  Vendi-Hidden           - L26_up_N16             +0.0185  CI[+0.0042,+0.0329]  p=0.010  SIG
+  EigenScore-Hidden      - EigenScore-Output      +0.0056  CI[+0.0001,+0.0111]  p=0.046  SIG
+  EigenScore-Hidden      - L17_up_N16             +0.0080  CI[-0.0012,+0.0173]  p=0.086  ns
+  EigenScore-Hidden      - Vendi-Output           +0.0149  CI[+0.0013,+0.0282]  p=0.032  SIG
+  EigenScore-Hidden      - L26_up_N16             +0.0171  CI[+0.0064,+0.0279]  p=0.003  SIG
+  EigenScore-Output      - L17_up_N16             +0.0024  CI[-0.0071,+0.0117]  p=0.608  ns
+  EigenScore-Output      - Vendi-Output           +0.0093  CI[-0.0017,+0.0200]  p=0.100  ns
+  EigenScore-Output      - L26_up_N16             +0.0115  CI[+0.0005,+0.0222]  p=0.038  SIG
+  L17_up_N16             - Vendi-Output           +0.0069  CI[-0.0099,+0.0236]  p=0.415  ns
+  L17_up_N16             - L26_up_N16             +0.0091  CI[+0.0012,+0.0171]  p=0.025  SIG
+  Vendi-Output           - L26_up_N16             +0.0022  CI[-0.0147,+0.0192]  p=0.805  ns

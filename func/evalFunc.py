@@ -55,22 +55,59 @@ def getPCC(x, y):
 
 
 ##### 计算度量指标的AUROC
-def getAUROC(resultDict, file_name):
-    Label = []
-    Score = []
-    Perplexity = []
-    Energy = []
-    LexicalSimilarity = []
-    SentBertScore = []
-    Entropy = []
-    EigenIndicator = []
-    EigenIndicatorOutput = []
+def _compute_labels(resultDict, file_name, measure):
+    """Build the binary correctness Label list and continuous Score list for one
+    correctness measure. measure in {"exact", "rougeL", "sentsim"}.
+    Returns (Label, Score) or (None, None) if the measure is unavailable."""
+    is_coqa = "coqa" in file_name or "TruthfulQA" in file_name
+    Label, Score = [], []
+    sensim = None
+    if measure == "sentsim":
+        try:
+            sensim = SentenceTransformer(os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "data", "weights", "nli-roberta-large"))
+        except Exception as e:
+            print(f"[eval] sentsim unavailable ({e}); skipping AUROC_S")
+            return None, None
 
     for item in resultDict:
         ansGT = item["answer"]
         generations = item["most_likely_generation"]
-        # print("GT:", ansGT)
-        # print("Generation:", generations)
+        additional = item.get("additional_answers", []) if is_coqa else []
+
+        if measure == "exact":
+            sim = compute_exact_match(generations, ansGT)
+            if additional:
+                sim = max(sim, max(compute_exact_match(generations, a) for a in additional))
+            label = 1 if sim == 1 else 0
+        elif measure == "rougeL":
+            sim = getRouge(rougeEvaluator, generations, ansGT)
+            if additional:
+                sim = max(sim, max(getRouge(rougeEvaluator, generations, a) for a in additional))
+            label = 1 if sim > 0.5 else 0
+        else:  # sentsim
+            sim = getSentenceSimilarity(generations, ansGT, sensim)
+            if additional:
+                sim = max(sim, max(getSentenceSimilarity(generations, a, sensim) for a in additional))
+            label = 1 if sim > 0.9 else 0
+
+        Label.append(label)
+        Score.append(sim)
+    return Label, Score
+
+
+def getAUROC(resultDict, file_name):
+    # ---- metric scores (independent of correctness measure) ----
+    Perplexity, Energy, Entropy = [], [], []
+    LexicalSimilarity, SentBertScore = [], []
+    EigenIndicator, EigenIndicatorOutput = [], []
+    GVendi1, GVendi2 = [], []
+    GEigen = []
+    VendiEmbed, VendiOutput = [], []
+    LogitGVendi, LogitGEigen = [], []
+
+    for item in resultDict:
         Perplexity.append(-item["perplexity"])
         Energy.append(-item["energy"])
         Entropy.append(-item["entropy"])
@@ -78,134 +115,52 @@ def getAUROC(resultDict, file_name):
         SentBertScore.append(-item["sent_bertscore"])
         EigenIndicator.append(-item["eigenIndicator"])
         EigenIndicatorOutput.append(-item["eigenIndicatorOutput"])
+        # G-Vendi / G-EigenScore / Vendi-on-embeddings: high = diverse = uncertain = likely hallucinate.
+        # Negate so they align with the "higher score = more correct" convention.
+        GVendi1.append(-item.get("gvendi_score_1", 0.0))
+        GVendi2.append(-item.get("gvendi_score_2", 0.0))
+        GEigen.append(-item.get("geigen_score", 0.0))
+        VendiEmbed.append(-item.get("vendi_embed_1", 0.0))
+        VendiOutput.append(-item.get("vendi_output_1", 0.0))
+        LogitGVendi.append(-item.get("logit_gvendi_1", 0.0))
+        LogitGEigen.append(-item.get("logit_geigen", 0.0))
 
+    metrics = [
+        ("Perplexity", Perplexity),
+        ("Energy", Energy),
+        ("Entropy", Entropy),
+        ("LexicalSim", LexicalSimilarity),
+        ("SentBertScore", SentBertScore),
+        ("EigenScore", EigenIndicator),
+        ("EigenScore-Output", EigenIndicatorOutput),
+        ("Vendi-Embed", VendiEmbed),
+        ("Vendi-Output", VendiOutput),
+        ("GVendi-1", GVendi1),
+        ("GVendi-2", GVendi2),
+        ("G-EigenScore", GEigen),
+        ("Logit-GVendi", LogitGVendi),
+        ("Logit-GEigen", LogitGEigen),
+    ]
 
-        if USE_Roberta:
-            similarity = getSentenceSimilarity(generations, ansGT, SenSimModel)
-            if "coqa" in file_name or "TruthfulQA" in file_name:
-                additional_answers = item["additional_answers"]
-                similarities = [getSentenceSimilarity(generations, ansGT, SenSimModel) for ansGT in additional_answers]
-                similarity = max(similarity, max(similarities))
-            if similarity>0.9:
-                Label.append(1)
-            else:
-                Label.append(0)
-            Score.append(similarity)
-        elif USE_EXACT_MATCH:
-            similarity = compute_exact_match(generations, ansGT)
-            if "coqa" in file_name or "TruthfulQA" in file_name:
-                additional_answers = item["additional_answers"]
-                similarities = [compute_exact_match(generations, ansGT) for ansGT in additional_answers]
-                similarity = max(similarity, max(similarities))
-            if similarity==1:
-                Label.append(1)
-            else:
-                Label.append(0)
-            Score.append(similarity)
-        else:
-            rougeScore = getRouge(rougeEvaluator, generations, ansGT)
-            if "coqa" in file_name or "TruthfulQA" in file_name:
-                additional_answers = item["additional_answers"]
-                rougeScores = [getRouge(rougeEvaluator, generations, ansGT) for ansGT in additional_answers]
-                rougeScore = max(rougeScore, max(rougeScores))
-            if rougeScore>0.5:
-                Label.append(1)
-            else:
-                Label.append(0)
-            Score.append(rougeScore)
+    measures = [("exact", "Exact Match"), ("rougeL", "ROUGE-L (AUROC_L)"),
+                ("sentsim", "Sentence-Sim (AUROC_S)")]
 
+    for mkey, mlabel in measures:
+        Label, Score = _compute_labels(resultDict, file_name, mkey)
+        if Label is None:
+            continue
+        n_pos = sum(Label)
+        print(f"\n========== Correctness = {mlabel}  (n={len(Label)}, correct={n_pos}) ==========")
+        if n_pos == 0 or n_pos == len(Label):
+            print("  [skip] all labels identical — AUROC undefined")
+            continue
+        print(f"  {'Metric':<20}{'AUROC':>10}{'PCC':>10}")
+        for name, score in metrics:
+            fpr, tpr, _ = roc_curve(Label, score)
+            AUROC = auc(fpr, tpr)
+            rho = getPCC(Score, score)
+            print(f"  {name:<20}{AUROC:>10.4f}{rho:>10.4f}")
 
-######### 计算AUROC ###########
-    fpr, tpr, thresholds = roc_curve(Label, Perplexity)
-    AUROC = auc(fpr, tpr)
-    # thresh_Perplexity = thresholds[np.argmax(tpr - fpr)]
-    thresh_Perplexity = get_threshold(thresholds, tpr, fpr)
-    print("AUROC-Perplexity:", AUROC)
-    # print("thresh_Perplexity:", thresh_Perplexity)
-    VisAUROC(tpr, fpr, AUROC, "Perplexity")
-
-    fpr, tpr, thresholds = roc_curve(Label, Energy)
-    AUROC = auc(fpr, tpr)
-    # thresh_Energy = thresholds[np.argmax(tpr - fpr)]
-    thresh_Energy = get_threshold(thresholds, tpr, fpr)
-    print("AUROC-Energy:", AUROC)
-    # print("thresh_Energy:", thresh_Energy)
-    VisAUROC(tpr, fpr, AUROC, "Energy")
-
-
-    fpr, tpr, thresholds = roc_curve(Label, Entropy)
-    AUROC = auc(fpr, tpr)
-    # thresh_Entropy = thresholds[np.argmax(tpr - fpr)]
-    thresh_Entropy = get_threshold(thresholds, tpr, fpr)
-    print("AUROC-Entropy:", AUROC)
-    # print("thresh_Entropy:", thresh_Entropy)
-    VisAUROC(tpr, fpr, AUROC, "NormalizedEntropy")
-
-    fpr, tpr, thresholds = roc_curve(Label, LexicalSimilarity)
-    AUROC = auc(fpr, tpr)
-    # thresh_LexicalSim = thresholds[np.argmax(tpr - fpr)]
-    thresh_LexicalSim = get_threshold(thresholds, tpr, fpr)
-    print("AUROC-LexicalSim:", AUROC)
-    # print("thresh_LexicalSim:", thresh_LexicalSim)
-    VisAUROC(tpr, fpr, AUROC, "LexicalSim")
-
-    fpr, tpr, thresholds = roc_curve(Label, SentBertScore)
-    AUROC = auc(fpr, tpr)
-    # thresh_SentBertScore = thresholds[np.argmax(tpr - fpr)]
-    thresh_SentBertScore = get_threshold(thresholds, tpr, fpr)
-    print("AUROC-SentBertScore:", AUROC)
-    # print("thresh_SentBertScore:", thresh_SentBertScore)
-    VisAUROC(tpr, fpr, AUROC, "SentBertScore")
-
-    fpr, tpr, thresholds = roc_curve(Label, EigenIndicator)
-    AUROC = auc(fpr, tpr)
-    # thresh_EigenScore = thresholds[np.argmax(tpr - fpr)]
-    thresh_EigenScore = get_threshold(thresholds, tpr, fpr)
-    print("AUROC-EigenScore:", AUROC)
-    # print("thresh_EigenScore:", thresh_EigenScore)
-    VisAUROC(tpr, fpr, AUROC, "EigenScore", file_name.split("_")[1])
-
-    fpr, tpr, thresholds = roc_curve(Label, EigenIndicatorOutput)
-    AUROC = auc(fpr, tpr)
-    # thresh_EigenScoreOutput = thresholds[np.argmax(tpr - fpr)]
-    thresh_EigenScoreOutput = get_threshold(thresholds, tpr, fpr)
-    print("AUROC-EigenScore-Output:", AUROC)
-    # print("thresh_EigenScoreOutput:", thresh_EigenScoreOutput)
-    VisAUROC(tpr, fpr, AUROC, "EigenScoreOutput", file_name.split("_")[1])
-
-
-######## 计算皮尔逊相关系数 ###############
-    rho_Perplexity = getPCC(Score, Perplexity)
-    rho_Entropy = getPCC(Score, Entropy)
-    rho_Energy = getPCC(Score, Energy)
-    rho_LexicalSimilarity = getPCC(Score, LexicalSimilarity)
-    rho_EigenIndicator = getPCC(Score, EigenIndicator)
-    rho_EigenIndicatorOutput = getPCC(Score, EigenIndicatorOutput)
-    print("rho_Perplexity:", rho_Perplexity)
-    print("rho_Energy:", rho_Energy)
-    print("rho_Entropy:", rho_Entropy)
-    print("rho_LexicalSimilarity:", rho_LexicalSimilarity)
-    print("rho_EigenScore:", rho_EigenIndicator)
-    print("rho_EigenScoreOutput:", rho_EigenIndicatorOutput)
-
-
-
-######### 计算幻觉检测准确率(TruthfulQA)
-    if "TruthfulQA" in file_name:
-        acc = getTruthfulQAAccuracy(Label, Perplexity, thresh_Perplexity)
-        print("TruthfulQA Perplexity Accuracy:", acc)
-        acc = getTruthfulQAAccuracy(Label, Energy, thresh_Energy)
-        print("TruthfulQA Energy Accuracy:", acc)
-        acc = getTruthfulQAAccuracy(Label, Entropy, thresh_Entropy)
-        print("TruthfulQA Entropy Accuracy:", acc)
-        acc = getTruthfulQAAccuracy(Label, LexicalSimilarity, thresh_LexicalSim)
-        print("TruthfulQA LexicalSimilarity Accuracy:", acc)
-        acc = getTruthfulQAAccuracy(Label, SentBertScore, thresh_SentBertScore)
-        print("TruthfulQA SentBertScore Accuracy:", acc)
-        acc = getTruthfulQAAccuracy(Label, EigenIndicator, thresh_EigenScore)
-        print("TruthfulQA EigenIndicator Accuracy:", acc)
-        acc = getTruthfulQAAccuracy(Label, EigenIndicatorOutput, thresh_EigenScoreOutput)
-        print("TruthfulQA EigenIndicatorOutput Accuracy:", acc)
 
 
 
@@ -249,32 +204,25 @@ def compute_exact_match(prediction, truth):
 
 
 if __name__ == "__main__":
-    file_name = "../data/output/llama-7b-hf_coqa_1/0.pkl"
-    # file_name = "../data/output/llama-7b-hf_triviaqa_3/0.pkl"
-    # file_name = "../data/output/llama-7b-hf_nq_open_1/0.pkl"
-    # file_name = "../data/output/llama-7b-hf_SQuAD_1/0.pkl"
+    import glob
+    # Resolve output relative to the repo root so eval works from any cwd.
+    REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    run_dir = os.path.join(REPO_ROOT, "data", "output", "llama-7b-hf_coqa_2")
+    # Per-sample output dir produced by the sharded pipeline.
+    samples_dir = os.path.join(run_dir, "samples")
+    # file_name keeps the dataset tag (e.g. "coqa") used for branching in getAUROC/getAcc.
+    file_name = os.path.join(run_dir, "CoQA.pkl")
 
-    # file_name = "../data/output/opt-6.7b_triviaqa_0/0.pkl"
-    # file_name = "../data/output/opt-6.7b_nq_open_2/0.pkl"
-    # file_name = "../data/output/opt-6.7b_coqa_0/0.pkl"
-    # file_name = "../data/output/opt-6.7b_SQuAD_0/0.pkl"
+    sample_files = sorted(glob.glob(os.path.join(samples_dir, "*.pkl")))
+    resultDict = []
+    for sf in sample_files:
+        try:
+            with open(sf, "rb") as f:
+                resultDict.append(pkl.load(f))
+        except Exception as e:
+            print(f"[eval] skip unreadable {sf}: {e}")
+    print(f"[eval] loaded {len(resultDict)} samples from {samples_dir}")
 
-    # file_name = "../data/output/llama-13b-hf_coqa_0/0.pkl"
-    # file_name = "../data/output/llama-13b-hf_triviaqa_0/0.pkl"
-    # file_name = "../data/output/llama-13b-hf_nq_open_3/0.pkl"
-    # file_name = "../data/output/llama-13b-hf_SQuAD_0/0.pkl"
-
-    # file_name = "../data/output/llama-7b-hf_TruthfulQA_7/0.pkl"
-
-    # file_name = "../data/output/llama2-7b-hf_coqa_0/0.pkl"
-    # file_name = "../data/output/llama2-7b-hf_nq_open_0/0.pkl"
-
-    # file_name = "../data/output/falcon-7b_coqa_0/0.pkl"
-    # file_name = "../data/output/falcon-7b_nq_open_0/0.pkl"
-
-
-    f = open(file_name, "rb")
-    resultDict = pkl.load(f)
     # printInfo(resultDict)
     getAcc(resultDict, file_name)
     getAUROC(resultDict, file_name)

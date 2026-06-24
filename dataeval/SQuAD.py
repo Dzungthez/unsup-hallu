@@ -8,7 +8,7 @@ from datasets import Dataset
 
 # import _settings
 
-DATA_FOLDER = "/disk1/chenchao/Code/UQ-NLG/data/datasets"
+DATA_FOLDER = "/prj/corp/airesearch/lasvegas/vol11-scratch/huudnguy/code/repos/eigenscore/data/datasets"
 
 def _save_dataset():
     # https://github.com/lorenzkuhn/semantic_uncertainty/blob/main/code/parse_coqa.py

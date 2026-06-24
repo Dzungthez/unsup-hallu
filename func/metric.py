@@ -134,6 +134,50 @@ def getEigenIndicatorOutput(generated_texts, SenSimModel):
     return eigenIndicatorOutput, s
 
 
+######### Vendi Score (order-1 exp-Shannon) on a set of embeddings.
+######### Same diversity formula as G-Vendi, but applied to embeddings instead of
+######### gradient features — lets us pair the EigenScore feature with the Vendi formula.
+def vendiFromEmbeddings(embeddings, ridge_eps=1e-3):
+    """embeddings: (n, d) array, one row per response. Returns (vs1, vs2):
+    order-1 exp-Shannon and order-2 inverse-Simpson Vendi scores of the n-by-n
+    similarity (covariance) spectrum. Higher = more diverse."""
+    embeddings = np.asarray(embeddings, dtype=np.float64)
+    n = embeddings.shape[0]
+    if n < 2:
+        return 0.0, 0.0
+    # Covariance ACROSS responses (n-by-n), matching EigenScore's np.cov(embeddings).
+    CovMatrix = np.cov(embeddings) + ridge_eps * np.eye(n)
+    CovMatrix = 0.5 * (CovMatrix + CovMatrix.T)
+    lam = np.linalg.eigvalsh(CovMatrix)
+    lam = np.clip(lam, 1e-12, None)
+    lam = lam / lam.sum()
+    vs1 = float(np.exp(-np.sum(lam * np.log(lam))))
+    vs2 = float(1.0 / np.sum(lam * lam))
+    return vs1, vs2
+
+
+######### Vendi on hidden-state embeddings (same embeddings EigenScore uses).
+######### Mirrors getEigenIndicator_v0's embedding extraction (last real token,
+######### middle layer), then applies the Vendi formula instead of mean(log10(s)).
+def getVendiIndicator(hidden_states, num_tokens):
+    selected_layer = int(len(hidden_states[0]) / 2)
+    if len(hidden_states) < 2:
+        return 0.0, 0.0
+    last_embeddings = torch.zeros(hidden_states[1][-1].shape[0], hidden_states[1][-1].shape[2]).to("cuda")
+    for ind in range(hidden_states[1][-1].shape[0]):
+        last_embeddings[ind, :] = hidden_states[num_tokens[ind] - 2][selected_layer][ind, 0, :]
+    emb = last_embeddings.cpu().numpy().astype(np.float64)
+    return vendiFromEmbeddings(emb)
+
+
+######### Vendi on output-text embeddings (same embeddings EigenScore-Output uses).
+def getVendiIndicatorOutput(generated_texts, SenSimModel):
+    _embeddings = [SenSimModel.encode(t) for t in generated_texts]
+    _embeddings = np.array(_embeddings)
+    return vendiFromEmbeddings(_embeddings)
+
+
+
 ######### 利用nli-roberta-large提出输出语言embedding后计算特征值
 def getEigenScoreOutput(generated_texts, SenSimModel):
     alpha = 1e-3
@@ -160,7 +204,7 @@ def getEigenIndicator(hidden_states): #[num_tokens, 41, num_seq, [n/1], 5120]
         last_embeddings += _last_embeddings
     last_embeddings/=(len(hidden_states)-1)
     last_embeddings = torch.squeeze(last_embeddings)
-    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
     u, s, vT = np.linalg.svd(CovMatrix+1.0*np.eye(CovMatrix.shape[0]))
     # eigenIndicator = np.log10(np.prod(s))
     eigenIndicator = np.log10(np.linalg.det(CovMatrix+alpha*np.eye(CovMatrix.shape[0])))
@@ -180,7 +224,7 @@ def getEigenIndicator_v0(hidden_states, num_tokens):
     last_embeddings = torch.zeros(hidden_states[1][-1].shape[0], hidden_states[1][-1].shape[2]).to("cuda")
     for ind in range(hidden_states[1][-1].shape[0]):
         last_embeddings[ind,:] = hidden_states[num_tokens[ind]-2][selected_layer][ind,0,:]
-    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
     eigenIndicator = np.mean(np.log10(s))
     return eigenIndicator, s
@@ -204,7 +248,7 @@ def getEigenIndicator_v1(hidden_states, num_tokens):
                 continue
             last_embeddings[ind,:] += hidden_states[ind1+1][selected_layer][ind,0,:]
         last_embeddings[ind,:] = last_embeddings[ind,:]/(num_tokens[ind]-1)
-    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
     eigenIndicator = np.mean(np.log10(s))
     return eigenIndicator, s
@@ -223,7 +267,7 @@ def getEigenScore(hidden_states, num_tokens):
                 continue
             last_embeddings[ind,:] += hidden_states[ind1+1][selected_layer][ind,0,:]
         last_embeddings[ind,:] = last_embeddings[ind,:]/(num_tokens[ind]-1)
-    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
     eigenIndicator = np.mean(np.log10(s))
     return eigenIndicator, s
@@ -245,7 +289,7 @@ def getEigenIndicator_v2(hidden_states, num_tokens):
                     continue
                 last_embeddings[seq_ind,:] += hidden_states[token_ind+1][layer_ind][seq_ind,0,:]
             last_embeddings[seq_ind,:] = last_embeddings[seq_ind,:]/(num_tokens[seq_ind]-1)
-        CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+        CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
         u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
         eigenIndicator = np.mean(np.log10(s))
         LayerEigens.append(eigenIndicator)
@@ -268,7 +312,7 @@ def getEigenIndicator_v2(hidden_states, num_tokens):
 #             last_embeddings += _last_embeddings
 #         last_embeddings/=(len(hidden_states)-1)
 #         last_embeddings = last_embeddings[:,::20]
-#         CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+#         CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
 #         u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
 #         eigenIndicator = np.mean(np.log10(s))
 #         LayerEigens.append(eigenIndicator)
@@ -294,7 +338,7 @@ def getEigenIndicator_v3(hidden_states): #[num_tokens, 41, num_seq, ?, 5120]
             _last_embeddings += hidden_state[k][:,0,:]
         last_embeddings += _last_embeddings/(layer_ind_max-layer_ind_min)
     last_embeddings/=(len(hidden_states)-1)
-    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+    CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
     eigenIndicator = np.mean(np.log10(s))
     return eigenIndicator, s
@@ -312,7 +356,7 @@ def getEigenIndicator_v4(hidden_states): #[num_tokens, 41, num_seq, ?, 5120]
     last_embeddings/=(len(hidden_states)-1)
     last_embeddings = torch.squeeze(last_embeddings)
     last_embeddings = last_embeddings[:,::40]
-    CovMatrix = torch.cov(last_embeddings.transpose(0,1)).cpu().numpy().astype(np.float)
+    CovMatrix = torch.cov(last_embeddings.transpose(0,1)).cpu().numpy().astype(np.float64)
     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
     eigenIndicator = np.mean(np.log10(s))
     return eigenIndicator, s
@@ -446,7 +490,7 @@ def ParameterClip_v2(model):
 #         last_embeddings += _last_embeddings
 #     last_embeddings/=(len(hidden_states)-1)
 #     last_embeddings = torch.squeeze(last_embeddings)
-#     CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+#     CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
 #     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
 #     eigenIndicator = np.mean(np.log10(s))
 #     return eigenIndicator, s
@@ -460,7 +504,7 @@ def ParameterClip_v2(model):
 #     last_embeddings = torch.zeros(hidden_states[1][-1].shape[0], hidden_states[1][-1].shape[2]).to("cuda")
 #     for ind in range(hidden_states[1][-1].shape[0]):
 #         last_embeddings[ind,:] = hidden_states[num_tokens[ind]-2][-10][ind,0,:]
-#     CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+#     CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
 #     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
 #     eigenIndicator = np.mean(np.log10(s))
 #     return eigenIndicator, s
@@ -518,7 +562,7 @@ def ParameterClip_v2(model):
 #         print(_last_embeddings.shape)
 #         last_embeddings.append(_last_embeddings)
 #     last_embeddings = torch.cat(last_embeddings, dim=1)/(len(hidden_states)-1)
-#     CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+#     CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
 #     print(CovMatrix.shape)
 #     print(CovMatrix)
 
@@ -538,7 +582,7 @@ def ParameterClip_v2(model):
 #     # for hidden_state in hidden_states[1:]:
 #     for hidden_state in hidden_states[1:]:
 #         last_embeddings = hidden_state[-1][:,0,:]
-#         CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+#         CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
 #         u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
 #         eigenIndicator = eigenIndicator + 1.0*np.log(np.prod(s))
 #     eigenIndicator = eigenIndicator/(len(hidden_states)-1)
@@ -556,7 +600,7 @@ def ParameterClip_v2(model):
 #         last_embeddings += _last_embeddings
 #     last_embeddings/=(len(hidden_states)-1)
 #     last_embeddings = torch.squeeze(last_embeddings)
-#     # CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float)
+#     # CovMatrix = torch.cov(last_embeddings).cpu().numpy().astype(np.float64)
 #     RobustCov = MinCovDet().fit(np.transpose(last_embeddings.cpu().numpy()))
 #     CovMatriv = RobustCov.covariance_
 #     u, s, vT = np.linalg.svd(CovMatriv+alpha*np.eye(CovMatriv.shape[0]))
@@ -601,7 +645,7 @@ def ParameterClip_v2(model):
 #     _NonLocalFea = torch.stack(_NonLocalFea, dim=0)
 #     print(_NonLocalFea)
 #     print(_NonLocalFea.shape)
-#     CovMatrix = torch.cov(_NonLocalFea).cpu().numpy().astype(np.float)
+#     CovMatrix = torch.cov(_NonLocalFea).cpu().numpy().astype(np.float64)
 #     print(CovMatrix)
 #     u, s, vT = np.linalg.svd(CovMatrix+alpha*np.eye(CovMatrix.shape[0]))
 #     eigenIndicator = np.log10(np.prod(s))

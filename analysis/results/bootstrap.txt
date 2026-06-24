@@ -1,0 +1,11 @@
+Paired bootstrap (N=5000, prompts=300, correct=98)
+
+metric                 AUROC                95% CI
+L26_up_N16            0.7910   [0.7359, 0.8427]
+EigenScore-Output     0.7850   [0.7260, 0.8394]
+Vendi-Output          0.7956   [0.7366, 0.8502]
+
+Pairwise AUROC differences (A - B), paired bootstrap:
+  L26_up_N16 - EigenScore-Output: +0.0061  CI[-0.0263,+0.0375]  p=0.719  not sig.
+  L26_up_N16 - Vendi-Output: -0.0045  CI[-0.0442,+0.0335]  p=0.800  not sig.
+  EigenScore-Output - Vendi-Output: -0.0106  CI[-0.0343,+0.0121]  p=0.362  not sig.
